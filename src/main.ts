@@ -1,4 +1,4 @@
-/* G2 提詞器 0.1 — 跟著 talks-site 的簡報翻頁，鏡片顯示該頁逐字稿（唯讀）
+/* G2 提詞器 0.2 — 跟著 talks-site 的簡報翻頁，鏡片顯示該頁逐字稿；戒指可翻頁
  *
  *  ┌──────────────────────────────┐
  *  │ 12/18                00:09:42 │ head：每秒只更新這一格
@@ -6,7 +6,8 @@
  *  │ 彈幕：最新一則                  │ dm
  *  └──────────────────────────────┘
  * 網址參數：?u=<單元 id>（預設 acgct）、?base=<talks-site 網址>
- * 戒指：單擊＝下一頁、雙擊＝上一頁 → 需要寫入權限，0.1 版先只顯示提示；長按＝計時歸零。
+ * 戒指：單擊＝下一頁、雙擊＝上一頁（寫 remote/{單元}，由老師的控台代為換頁，需要眼鏡碼）
+ *       長按＝選單：3 秒內單擊＝計時歸零、再長按＝離開 app。
  * 實測（0.0.2）：中文 1 字 20px、行高 27px；建立頁面時內容上限約 1,000 bytes，長文一律用 upgrade 送。 */
 import {
   waitForEvenAppBridge,
@@ -29,11 +30,18 @@ interface Sync {
   onAuth(cb: (s: Sync) => void): void
   onSession(cb: (s: { slide?: number }) => void): void
   onMsg(cb: (m: { kind: string; text: string }) => void): void
+  user?: unknown
+  db?: { collection(c: string): { doc(d: string): { set(v: object): Promise<void> } } }
 }
 
 const q = new URLSearchParams(location.search)
 const UNIT = q.get('u') || 'acgct'
 const BASE = (q.get('base') || 'https://otaru-talks.web.app').replace(/\/$/, '')
+const KEY_LS = 'g2prompter:key:' + UNIT
+const store = { get: (k: string) => { try { return localStorage.getItem(k) || '' } catch { return '' } },
+  set: (k: string, v: string) => { try { localStorage.setItem(k, v) } catch { /* 沒有儲存空間就只在這次有效 */ } } }
+if (q.get('k')) store.set(KEY_LS, q.get('k')!.toUpperCase())
+let KEY = store.get(KEY_LS)
 
 const W = 576, PAD = 2, INNER = W - PAD * 2
 const HEAD_H = 32, DM_H = 32, BODY_Y = HEAD_H, BODY_H = 288 - HEAD_H - DM_H
@@ -44,6 +52,11 @@ const phoneLog = (msg: string) => {
   const d = document.createElement('div'); d.className = 'row'
   d.textContent = `${new Date().toLocaleTimeString()}  ${msg}`; $('log').prepend(d)
 }
+
+/* 手機畫面：輸入控台上顯示的眼鏡碼 */
+const keyInput = $('key') as HTMLInputElement
+keyInput.value = KEY
+$('keysave').onclick = () => { KEY = keyInput.value.trim().toUpperCase(); keyInput.value = KEY; store.set(KEY_LS, KEY); phoneLog(KEY ? '眼鏡碼已儲存' : '眼鏡碼已清除') }
 
 /* ── 排版工具 ── */
 const width = (s: string) => (s ? measureTextWrap(s, 100000).lineWidths[0] ?? 0 : 0)
@@ -73,7 +86,7 @@ const loadJs = (src: string) => new Promise<void>((ok, no) => {
 })
 
 /* ── 眼鏡 ── */
-phone(`v0.1.0 · 單元 ${UNIT} · 等待眼鏡…`)
+phone(`v0.2.0 · 單元 ${UNIT} · 等待眼鏡…`)
 const bridge = await waitForEvenAppBridge()
 const box = (id: number, name: string, y: number, h: number, content: string, capture: 0 | 1) =>
   new TextContainerProperty({
@@ -118,17 +131,41 @@ function showSlide(n: number) {
   put(2, 'body', notes)
   head()
   const lines = measureTextWrap(notes, INNER).lineCount
-  phone(`v0.1.0 · ${D.title} · 第 ${n + 1}/${total} 頁 · ${lines} 行 · ${new TextEncoder().encode(notes).length} bytes`)
+  phone(`v0.2.0 · ${D.title} · 第 ${n + 1}/${total} 頁 · ${lines} 行 · ${new TextEncoder().encode(notes).length} bytes`)
 }
 
 /* ── 戒指 ── */
+let sync: Sync | null = null, armed = 0
+async function remote(cmd: 'next' | 'prev') {
+  if (!KEY) { flash('未設定眼鏡碼'); phoneLog('請先輸入控台上的眼鏡碼'); return }
+  if (!sync?.db || !sync.user) { flash('尚未連線'); return }
+  flash(cmd === 'next' ? '下一頁 →' : '← 上一頁')
+  try {
+    const fb = (window as unknown as { firebase: { firestore: { FieldValue: { serverTimestamp(): unknown } } } }).firebase
+    await sync.db.collection('remote').doc(UNIT).set({ k: KEY, cmd, n: Date.now(), ts: fb.firestore.FieldValue.serverTimestamp() })
+  } catch (e) {
+    const m = (e as Error).message
+    flash(/permission/i.test(m) ? '眼鏡碼不對或控台未部署' : '送出失敗')
+    phoneLog('翻頁失敗：' + m)
+  }
+}
 bridge.onEvenHubEvent(ev => {
   const s = ev.sysEvent
   if (!s) return
   const t = s.eventType ?? OsEventTypeList.CLICK_EVENT
-  if (t === OsEventTypeList.LONG_PRESS_EVENT) { t0 = Date.now(); flash('計時歸零'); phoneLog('長按：計時歸零') }
-  else if (t === OsEventTypeList.CLICK_EVENT) { flash('下一頁：尚未開放'); phoneLog('單擊（之後＝下一頁）') }
-  else if (t === OsEventTypeList.DOUBLE_CLICK_EVENT) { flash('上一頁：尚未開放'); phoneLog('雙擊（之後＝上一頁）') }
+  const inMenu = Date.now() < armed
+  if (t === OsEventTypeList.LONG_PRESS_EVENT) {
+    if (inMenu) { armed = 0; put(1, 'head', '再見'); phoneLog('長按兩次：離開'); setTimeout(() => bridge.shutDownPageContainer(0), 300); return }
+    armed = Date.now() + 3000; flashMsg = '單擊歸零・長按離開'; flashUntil = armed; head()
+  } else if (t === OsEventTypeList.CLICK_EVENT) {
+    if (inMenu) { armed = 0; t0 = Date.now(); flash('計時歸零'); phoneLog('計時歸零'); return }
+    remote('next')
+  } else if (t === OsEventTypeList.DOUBLE_CLICK_EVENT) {
+    if (inMenu) { armed = 0; flashUntil = 0; head(); return }
+    remote('prev')
+  } else if (t === OsEventTypeList.SYSTEM_EXIT_EVENT || t === OsEventTypeList.ABNORMAL_EXIT_EVENT) {
+    phoneLog('系統關閉 app')
+  }
 })
 
 /* ── talks-site ── */
@@ -140,13 +177,13 @@ try {
   total = window.DECK!.slides.length
   phoneLog(`簡報載入：${window.DECK!.title}（${total} 頁）`)
 
-  const sync = window.C3DSync!.create(UNIT, 'view')
+  sync = window.C3DSync!.create(UNIT, 'view')
   sync.onAuth(s => {
     phoneLog(`同步：${s.mode}${s.error ? ' · 錯誤 ' + s.error : ''}`)
     if (s.error) put(3, 'dm', fitOneLine('同步錯誤：' + s.error))
   })
   sync.onSession(s => showSlide(s.slide ?? 0))
-  sync.onMsg(m => { if (m.kind === 'dm') put(3, 'dm', fitOneLine('彈幕：' + m.text)) })
+  sync!.onMsg(m => { if (m.kind === 'dm') put(3, 'dm', fitOneLine('彈幕：' + m.text)) })
 } catch (e) {
   const msg = (e as Error).message
   phoneLog(msg)

@@ -10,12 +10,18 @@
       header { position: sticky; top: 0; background: #232323; padding: 12px 14px 8px; border-bottom: 1px solid #3a3a3a; }
       h1 { font-size: 16px; margin: 0 0 4px; }
       #info { color: #9a9a9a; font-size: 12px; }
+      .keyrow { display: flex; gap: 8px; margin-top: 8px; }
+      .keyrow input { flex: 1; font: 16px ui-monospace, monospace; letter-spacing: 2px; padding: 6px 8px; background: #111; color: #e5e5e5; border: 1px solid #444; border-radius: 6px; }
+      .keyrow button { padding: 6px 14px; background: #3a3a3a; color: #e5e5e5; border: 0; border-radius: 6px; font-size: 14px; }
+      .help { color: #888; font-size: 12px; margin-top: 6px; }
       #log { padding: 6px 14px 40px; }
       .row { padding: 6px 0; border-bottom: 1px solid #333; font-size: 13px; }
     </style>
   </head>
   <body>
-    <header><h1>G2 提詞器</h1><div id="info">載入中…</div></header>
+    <header><h1>G2 提詞器</h1><div id="info">載入中…</div>
+      <div class="keyrow"><input id="key" placeholder="眼鏡碼（控台右上角）" autocapitalize="characters" autocomplete="off" maxlength="8"><button id="keysave">儲存</button></div>
+      <div class="help">戒指：單擊下一頁・雙擊上一頁・長按開選單（再單擊＝計時歸零、再長按＝離開）</div></header>
     <div id="log"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
