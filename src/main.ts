@@ -16,8 +16,9 @@ import {
 } from '@evenrealities/even_hub_sdk'
 
 const W = 576
-const HEAD_H = 36
-const LOG_H = 84
+// LVGL 行高固定 27px（官方 text-heavy 範本的註解）
+const HEAD_H = 32
+const LOG_H = 64
 const BODY_Y = HEAD_H + LOG_H
 
 const SAMPLE =
@@ -64,20 +65,34 @@ const text = (id: number, name: string, y: number, h: number, content: string, c
     containerID: id, containerName: name, content, isEventCapture: capture,
   })
 
-const res = await bridge.createStartUpPageContainer(
+/* 建立頁面時每個容器只放短字：0.0.1 版把 1,094 bytes 的長文直接塞進建立頁面，
+   被宿主判為 invalid（1）。推測上限是 1,000 bytes 而不是 1,000 字，長文改用 upgrade 送。 */
+const say = (msg: string) => { phoneInfo.textContent += ' · ' + msg }
+let res = await bridge.createStartUpPageContainer(
   new CreateStartUpPageContainer({
     containerTotalNum: 3,
     textObject: [
       text(1, 'head', 0, HEAD_H, '事件測試 00:00:00', 0),
       text(2, 'log', HEAD_H, LOG_H, '請操作戒指或鏡腳…', 0),
-      text(3, 'body', BODY_Y, 288 - BODY_Y, SAMPLE, 1),
+      text(3, 'body', BODY_Y, 288 - BODY_Y, '載入中…', 1),
     ],
   }),
 )
-phoneInfo.textContent = `SDK 0.0.16 · 建立頁面：${res === 0 ? '成功' : '失敗 ' + res}`
-
+phoneInfo.textContent = `SDK 0.0.16 · v0.0.2 · 三容器版面：${res === 0 ? '成功' : '失敗 ' + res}`
+if (res !== 0) {
+  /* 退回官方範本的單一全螢幕容器，確認是版面問題還是整個環境的問題 */
+  res = await bridge.createStartUpPageContainer(
+    new CreateStartUpPageContainer({ containerTotalNum: 1, textObject: [text(1, 'head', 0, 288, '單容器測試：如果看得到這行，代表三容器版面不被接受', 1)] }),
+  )
+  say(`單容器：${res === 0 ? '成功' : '失敗 ' + res}`)
+}
 const upgrade = (id: number, name: string, content: string) =>
   bridge.textContainerUpgrade(new TextContainerUpgrade({ containerID: id, containerName: name, content }))
+
+/* ② 長文用 upgrade 送（上限 2,000），結果寫在手機上 */
+const bytes = new TextEncoder().encode(SAMPLE).length
+const ok = await upgrade(3, 'body', SAMPLE)
+say(`長文 ${[...SAMPLE].length} 字／${bytes} bytes：${ok ? '成功' : '失敗'}`)
 
 /* ① 計時器：只更新 head */
 setInterval(() => upgrade(1, 'head', `事件測試  #${n}  ${hhmmss(Date.now() - t0)}`), 1000)
